@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -163,6 +164,172 @@ def check_readme_links() -> list[str]:
             )
 
     print(f"[static] README.md link check: {checked} local link(s) checked")
+    return errors
+
+
+def check_official_urls_and_catalog() -> list[str]:
+    """Ensure public documentation uses the verified Pages and repository URLs."""
+    errors: list[str] = []
+    official_site = "https://nekoshiba-trio.github.io/honeycat-arcade/"
+    official_repo = "https://github.com/nekoshiba-trio/honeycat-arcade"
+
+    for relative_path in ("README.md", "CONTRIBUTING.md"):
+        path = REPO_ROOT / relative_path
+        if not path.is_file():
+            errors.append(f"Missing public documentation: {relative_path}")
+            continue
+        content = path.read_text(encoding="utf-8")
+        if "honeycatray.github.io/honeycat-arcade" in content:
+            errors.append(
+                f"{relative_path} contains a legacy Pages URL"
+            )
+        if "github.com/HoneycatRay/honeycat-arcade" in content:
+            errors.append(
+                f"{relative_path} contains a legacy repository URL"
+            )
+
+    readme = REPO_ROOT / "README.md"
+    if readme.is_file():
+        content = readme.read_text(encoding="utf-8")
+        if official_site not in content:
+            errors.append("README.md does not contain the verified official Pages URL")
+        if official_repo not in content:
+            errors.append("README.md does not contain the verified repository URL")
+
+    manifest_path = REPO_ROOT / "js" / "games-manifest.js"
+    if manifest_path.is_file():
+        manifest = manifest_path.read_text(encoding="utf-8")
+        manifest_ids = re.findall(r'^\s*id:\s*"([^"]+)",', manifest, re.MULTILINE)
+        if len(manifest_ids) != 7:
+            errors.append(
+                f"Expected 7 manifest games for P0 catalog, found {len(manifest_ids)}"
+            )
+        if readme.is_file():
+            readme_content = readme.read_text(encoding="utf-8")
+            missing_names = []
+            for game_id in manifest_ids:
+                if game_id == "snake" and "貪吃蛇" not in readme_content:
+                    missing_names.append("貪吃蛇")
+                elif game_id == "2048" and "2048" not in readme_content:
+                    missing_names.append("2048")
+                elif game_id == "breakout" and "打磚塊" not in readme_content:
+                    missing_names.append("打磚塊")
+                elif game_id == "minesweeper" and "踩地雷" not in readme_content:
+                    missing_names.append("踩地雷")
+                elif game_id == "tetris" and "俄羅斯方塊" not in readme_content:
+                    missing_names.append("俄羅斯方塊")
+                elif game_id == "flappy-sky" and "Flappy Sky" not in readme_content:
+                    missing_names.append("Flappy Sky")
+                elif game_id == "honeycat-volleyball" and "蜂蜜貓打排球" not in readme_content:
+                    missing_names.append("蜂蜜貓打排球")
+            if missing_names:
+                errors.append(
+                    "README.md public catalog misses manifest games: "
+                    + ", ".join(missing_names)
+                )
+
+    print("[static] Official URL and public game catalog check")
+    return errors
+
+
+def check_home_seo() -> list[str]:
+    """Verify the homepage SEO foundation and index-only sitemap."""
+    errors: list[str] = []
+    index_path = REPO_ROOT / "index.html"
+    if not index_path.is_file():
+        return ["Missing index.html for homepage SEO check"]
+
+    index = index_path.read_text(encoding="utf-8")
+    official_url = "https://nekoshiba-trio.github.io/honeycat-arcade/"
+
+    title_match = re.search(r"<title>([^<]+)</title>", index, re.IGNORECASE)
+    if not title_match or not title_match.group(1).strip():
+        errors.append("index.html is missing a non-empty title")
+    if "name=\"description\"" not in index:
+        errors.append("index.html is missing meta description")
+    if f'href="{official_url}"' not in index:
+        errors.append("index.html canonical does not point to the official homepage")
+    if "application/ld+json" not in index:
+        errors.append("index.html is missing JSON-LD")
+    if '"@type": "WebSite"' not in index:
+        errors.append("index.html WebSite JSON-LD is missing")
+    if '"name": "Honeycat Arcade"' not in index:
+        errors.append("index.html JSON-LD name is not Honeycat Arcade")
+    if "property=\"og:" not in index:
+        errors.append("index.html is missing Open Graph metadata")
+    if "honeycat-arcade.png" not in index:
+        errors.append("index.html is missing the Open Graph image")
+    if "seo-answer" not in index or "離線條件" not in index:
+        errors.append("index.html is missing answer-first homepage content")
+
+    og_path = REPO_ROOT / "assets" / "og" / "honeycat-arcade.png"
+    if not og_path.is_file():
+        errors.append("Missing Open Graph image asset")
+    else:
+        with og_path.open("rb") as image:
+            header = image.read(24)
+        if len(header) >= 24:
+            width, height = struct.unpack(">II", header[16:24])
+            if (width, height) != (1200, 630):
+                errors.append(
+                    f"Open Graph image dimensions are {width}x{height}; expected 1200x630"
+                )
+
+    sitemap_path = REPO_ROOT / "sitemap.xml"
+    if not sitemap_path.is_file():
+        errors.append("Missing sitemap.xml")
+    else:
+        sitemap = sitemap_path.read_text(encoding="utf-8")
+        locs = re.findall(r"<loc>([^<]+)</loc>", sitemap)
+        if official_url not in locs:
+            errors.append(
+                "sitemap.xml must contain the official homepage"
+            )
+        if "<lastmod>" in sitemap:
+            errors.append("sitemap.xml must not add unverified lastmod values")
+
+    print("[static] Homepage SEO and sitemap check")
+    return errors
+
+
+def check_game_seo_pages() -> list[str]:
+    """Verify static game pages and sitemap agree with the Manifest."""
+    errors: list[str] = []
+    manifest_path = REPO_ROOT / "js" / "games-manifest.js"
+    if not manifest_path.is_file():
+        return ["Missing games manifest for SEO page check"]
+
+    manifest = manifest_path.read_text(encoding="utf-8")
+    game_ids = re.findall(r'^\s*id:\s*"([^"]+)",', manifest, re.MULTILINE)
+    sitemap_path = REPO_ROOT / "sitemap.xml"
+    sitemap = sitemap_path.read_text(encoding="utf-8") if sitemap_path.is_file() else ""
+
+    for game_id in game_ids:
+        canonical = f"https://nekoshiba-trio.github.io/honeycat-arcade/games/{game_id}/"
+        page_path = REPO_ROOT / "games" / game_id / "index.html"
+        if not page_path.is_file():
+            errors.append(f"Missing static SEO page: games/{game_id}/index.html")
+            continue
+        page = page_path.read_text(encoding="utf-8")
+        if f'<link rel="canonical" href="{canonical}">' not in page:
+            errors.append(f"games/{game_id}/index.html has the wrong canonical")
+        if "<h1>" not in page:
+            errors.append(f"games/{game_id}/index.html is missing h1")
+        if "立即遊玩" not in page:
+            errors.append(f"games/{game_id}/index.html is missing play link")
+        if canonical not in sitemap:
+            errors.append(f"sitemap.xml is missing canonical for {game_id}")
+
+    if sitemap:
+        locs = re.findall(r"<loc>([^<]+)</loc>", sitemap)
+        if len(locs) != len(set(locs)):
+            errors.append("sitemap.xml contains duplicate URLs")
+        if len(locs) != len(game_ids) + 1:
+            errors.append(
+                f"sitemap.xml has {len(locs)} URLs; expected {len(game_ids) + 1}"
+            )
+
+    print("[static] Static game SEO page and sitemap check")
     return errors
 
 
@@ -492,6 +659,9 @@ def main() -> int:
     errors.extend(check_index_assets())
     errors.extend(check_manifest_and_sw_assets())
     errors.extend(check_readme_links())
+    errors.extend(check_official_urls_and_catalog())
+    errors.extend(check_home_seo())
+    errors.extend(check_game_seo_pages())
 
     if args.browser:
         errors.extend(run_browser_smoke_test(args.port))

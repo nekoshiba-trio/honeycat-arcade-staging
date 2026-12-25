@@ -9,14 +9,24 @@
  */
 
 const CACHE_PREFIX = "mini-arcade-";
-const CACHE_NAME = `${CACHE_PREFIX}v26`;
+const CACHE_NAME = `${CACHE_PREFIX}v29`;
 const NETWORK_TIMEOUT_MS = 4500;
 
 const PRECACHE_ASSETS = [
     "./",
     "./index.html",
     "./suggestion.html",
+    "./sitemap.xml",
     "./manifest.json",
+    "./assets/og/honeycat-arcade.png",
+    "./css/games/seo.css",
+    "./games/snake/index.html",
+    "./games/2048/index.html",
+    "./games/breakout/index.html",
+    "./games/minesweeper/index.html",
+    "./games/tetris/index.html",
+    "./games/flappy-sky/index.html",
+    "./games/honeycat-volleyball/index.html",
     "./assets/icons/favicon.svg",
     "./assets/icons/logo-app-icon.svg",
     "./assets/icons/logo-icon-light.svg",
