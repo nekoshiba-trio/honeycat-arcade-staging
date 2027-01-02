@@ -39,6 +39,22 @@ def js_string(value: str) -> str:
     return re.sub(r"\\(u[0-9A-Fa-f]{4}|.)", replace_escape, value)
 
 
+def set_metadata(document: str, pattern: str, replacement: str) -> str:
+    updated, count = re.subn(pattern, replacement, document, count=1, flags=re.IGNORECASE)
+    if count:
+        return updated
+    updated, count = re.subn(
+        r"</head\s*>",
+        f"    {replacement}\n</head>",
+        document,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if count != 1:
+        raise RuntimeError("Cannot add SEO metadata: missing HTML head")
+    return updated
+
+
 def parse_manifest() -> list[dict[str, object]]:
     source = (REPO_ROOT / "js/games-manifest.js").read_text(encoding="utf-8")
     id_matches = list(re.finditer(r'^\s*id:\s*"([^"]+)",', source, re.MULTILINE))
@@ -253,17 +269,15 @@ def page_template(game: dict[str, object]) -> str:
 
 
 def main() -> None:
-    global OFFICIAL_BASE, STAGING
+    global STAGING
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--staging",
         action="store_true",
-        help="Generate staging URLs and noindex metadata.",
+        help="Generate noindex metadata while retaining Production URLs.",
     )
     args = parser.parse_args()
     STAGING = args.staging
-    if STAGING:
-        OFFICIAL_BASE = "https://nekoshiba-trio.github.io/honeycat-arcade-staging"
 
     games = parse_manifest()
     if STAGING:
@@ -273,15 +287,46 @@ def main() -> None:
             'name="robots" content="index, follow"',
             'name="robots" content="noindex, nofollow"',
         )
-        index = index.replace(
-            "https://nekoshiba-trio.github.io/honeycat-arcade/",
-            f"{OFFICIAL_BASE}/",
-        )
-        index = index.replace(
-            "https://nekoshiba-trio.github.io/honeycat-arcade/assets/",
-            f"{OFFICIAL_BASE}/assets/",
-        )
         index_path.write_text(index, encoding="utf-8")
+        suggestion_path = REPO_ROOT / "suggestion.html"
+        if suggestion_path.is_file():
+            suggestion = suggestion_path.read_text(encoding="utf-8")
+            robots_meta = re.compile(
+                r'<meta name="robots" content="[^"]*">',
+                re.IGNORECASE,
+            )
+            if robots_meta.search(suggestion):
+                suggestion, count = robots_meta.subn(
+                    '<meta name="robots" content="noindex, nofollow">',
+                    suggestion,
+                )
+                if count != 1:
+                    raise RuntimeError(
+                        f"Expected one robots meta tag, found {count}"
+                    )
+            else:
+                suggestion, count = re.subn(
+                    r"</head\s*>",
+                    '    <meta name="robots" content="noindex, nofollow">\n</head>',
+                    suggestion,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                if count != 1:
+                    raise RuntimeError(
+                        "Cannot add noindex metadata: missing HTML head"
+                    )
+            suggestion = set_metadata(
+                suggestion,
+                r'<link rel="canonical" href="[^"]*">',
+                '<link rel="canonical" href="https://nekoshiba-trio.github.io/honeycat-arcade/suggestion.html">',
+            )
+            suggestion = set_metadata(
+                suggestion,
+                r'<meta property="og:url" content="[^"]*">',
+                '<meta property="og:url" content="https://nekoshiba-trio.github.io/honeycat-arcade/suggestion.html">',
+            )
+            suggestion_path.write_text(suggestion, encoding="utf-8")
     else:
         index_path = REPO_ROOT / "index.html"
         index = index_path.read_text(encoding="utf-8")
