@@ -39,6 +39,44 @@ def js_string(value: str) -> str:
     return re.sub(r"\\(u[0-9A-Fa-f]{4}|.)", replace_escape, value)
 
 
+def set_metadata(document: str, pattern: str, replacement: str) -> str:
+    metadata_pattern = re.compile(pattern, re.IGNORECASE)
+    matches = list(metadata_pattern.finditer(document))
+    if len(matches) > 1:
+        raise RuntimeError("Expected at most one SEO metadata tag")
+    if matches:
+        return metadata_pattern.sub(replacement, document, count=1)
+
+    updated, count = re.subn(
+        r"</head\s*>",
+        f"    {replacement}\n</head>",
+        document,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+    if count != 1:
+        raise RuntimeError("Cannot add SEO metadata: missing HTML head")
+    return updated
+
+
+def set_suggestion_metadata(document: str, robots: str) -> str:
+    document = set_metadata(
+        document,
+        r'<meta name="robots" content="[^"]*">',
+        f'<meta name="robots" content="{robots}">',
+    )
+    document = set_metadata(
+        document,
+        r'<link rel="canonical" href="[^"]*">',
+        '<link rel="canonical" href="https://nekoshiba-trio.github.io/honeycat-arcade/suggestion.html">',
+    )
+    return set_metadata(
+        document,
+        r'<meta property="og:url" content="[^"]*">',
+        '<meta property="og:url" content="https://nekoshiba-trio.github.io/honeycat-arcade/suggestion.html">',
+    )
+
+
 def parse_manifest() -> list[dict[str, object]]:
     source = (REPO_ROOT / "js/games-manifest.js").read_text(encoding="utf-8")
     id_matches = list(re.finditer(r'^\s*id:\s*"([^"]+)",', source, re.MULTILINE))
@@ -253,17 +291,15 @@ def page_template(game: dict[str, object]) -> str:
 
 
 def main() -> None:
-    global OFFICIAL_BASE, STAGING
+    global STAGING
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--staging",
         action="store_true",
-        help="Generate staging URLs and noindex metadata.",
+        help="Generate noindex metadata while retaining Production URLs.",
     )
     args = parser.parse_args()
     STAGING = args.staging
-    if STAGING:
-        OFFICIAL_BASE = "https://nekoshiba-trio.github.io/honeycat-arcade-staging"
 
     games = parse_manifest()
     if STAGING:
@@ -273,15 +309,15 @@ def main() -> None:
             'name="robots" content="index, follow"',
             'name="robots" content="noindex, nofollow"',
         )
-        index = index.replace(
-            "https://nekoshiba-trio.github.io/honeycat-arcade/",
-            f"{OFFICIAL_BASE}/",
-        )
-        index = index.replace(
-            "https://nekoshiba-trio.github.io/honeycat-arcade/assets/",
-            f"{OFFICIAL_BASE}/assets/",
-        )
         index_path.write_text(index, encoding="utf-8")
+        suggestion_path = REPO_ROOT / "suggestion.html"
+        if suggestion_path.is_file():
+            suggestion = suggestion_path.read_text(encoding="utf-8")
+            suggestion = set_suggestion_metadata(
+                suggestion,
+                "noindex, nofollow",
+            )
+            suggestion_path.write_text(suggestion, encoding="utf-8")
     else:
         index_path = REPO_ROOT / "index.html"
         index = index_path.read_text(encoding="utf-8")
@@ -294,6 +330,11 @@ def main() -> None:
             "https://nekoshiba-trio.github.io/honeycat-arcade/",
         )
         index_path.write_text(index, encoding="utf-8")
+        suggestion_path = REPO_ROOT / "suggestion.html"
+        if suggestion_path.is_file():
+            suggestion = suggestion_path.read_text(encoding="utf-8")
+            suggestion = set_suggestion_metadata(suggestion, "index, follow")
+            suggestion_path.write_text(suggestion, encoding="utf-8")
 
     for game in games:
         game_id = str(game["id"])
